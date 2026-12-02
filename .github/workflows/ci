@@ -1,0 +1,211 @@
+stages:
+  - test
+  - release
+
+include:
+  # Run default tasks in buildfile.m
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: default_tasks
+  # Run build with specified task
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: specified_task
+      tasks: deploy
+  # Run build with multiple specified tasks
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: multiple_specified_tasks
+      tasks: deploy check
+  # Run build with task args
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: task_args
+      tasks: test("myTests", OutputDetail="concise")
+  # Run build with task skipping
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: skip_task
+      tasks: deploy
+      build_options: -skip test
+  # Run build with continue on failure
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: continue_on_failure
+      tasks: error deploy
+      build_options: -continueOnFailure
+  # Run build with startup options
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: startup_options
+      startup_options: -logfile console.log
+  # Run build with caching enabled
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: cache_enabled
+      cache: true
+  # Run build with caching disabled
+  - component: $CI_SERVER_FQDN/mathworks/components/matlab/build@$CI_COMMIT_SHA
+    inputs:
+      job_name: cache_disabled
+      cache: false
+
+variables:
+  AFTER_SCRIPT_IGNORE_ERRORS: 'false'
+
+default_tasks:
+  after_script:
+    - |
+      set -e
+      grep "building" buildlog.txt
+      grep "testing" buildlog.txt
+      grep "tests" buildlog.txt
+      grep "terse" buildlog.txt
+      ! grep "deploying" buildlog.txt
+      ! grep "checking" buildlog.txt
+
+# Validate builds in after_script  
+specified_task:
+  after_script:
+    - |
+      set -e
+      grep "building" buildlog.txt
+      grep "testing" buildlog.txt
+      grep "tests" buildlog.txt
+      grep "terse" buildlog.txt
+      grep "deploying" buildlog.txt
+      ! grep "checking" buildlog.txt
+
+multiple_specified_tasks:
+  after_script:
+    - |
+      set -e
+      grep "building" buildlog.txt
+      grep "testing" buildlog.txt
+      grep "tests" buildlog.txt
+      grep "terse" buildlog.txt
+      grep "deploying" buildlog.txt
+      grep "checking" buildlog.txt
+  
+task_args:
+  after_script:
+    - |
+      set -e
+      grep "building" buildlog.txt
+      grep "testing" buildlog.txt
+      grep "myTests" buildlog.txt
+      grep "concise" buildlog.txt
+      ! grep "deploying" buildlog.txt
+      ! grep "checking" buildlog.txt
+      rm buildlog.txt
+
+startup_options:
+  after_script:
+    - |
+      set -e
+      grep "building" buildlog.txt
+      grep "build" console.log
+      grep "testing" buildlog.txt
+      grep "tests" buildlog.txt
+      grep "terse" buildlog.txt
+      grep "test" console.log
+      ! grep "deploying" buildlog.txt
+      ! grep "deploy" console.log
+      ! grep "checking" buildlog.txt
+      ! grep "check" console.log
+      rm buildlog.txt
+      rm console.log
+  
+skip_task:
+  after_script:
+    - |
+      set -e
+      grep "building" buildlog.txt
+      ! grep "testing" buildlog.txt
+      ! grep "tests" buildlog.txt
+      ! grep "terse" buildlog.txt
+      grep "deploying" buildlog.txt
+      ! grep "checking" buildlog.txt
+      rm buildlog.txt
+  
+continue_on_failure:
+  allow_failure: true
+  after_script:
+    - |
+      set -e
+      grep "erroring" buildlog.txt
+      grep "building" buildlog.txt
+      grep "testing" buildlog.txt
+      grep "tests" buildlog.txt
+      grep "terse" buildlog.txt
+      grep "deploying" buildlog.txt
+      ! grep "checking" buildlog.txt
+      rm buildlog.txt
+
+# Validate cache configuration in after_script
+cache_enabled:
+  after_script:
+    - |
+      set -e
+      # the job on the default branch maintains the cache, and jobs on all other
+      # branches and tags read from it without writing to it
+      if [ "$CI_COMMIT_BRANCH" = "$CI_DEFAULT_BRANCH" ]; then
+        [ "$PARAM_CACHE_POLICY" = "pull-push" ]
+      else
+        [ "$PARAM_CACHE_POLICY" = "pull" ]
+      fi
+
+cache_disabled:
+  after_script:
+    - |
+      set -e
+      # the job does not define a cache
+      [ -z "$PARAM_CACHE_POLICY" ]
+
+# create buildfile.m for all tasks in before_script
+default:
+  before_script:
+    - |
+      cat <<'_EOF' >> "buildfile.m"
+        function plan = buildfile
+        plan = buildplan(localfunctions);
+        plan("test").Dependencies = "build";
+        plan("deploy").Dependencies = "test";
+
+        plan.DefaultTasks = "test";
+
+        function buildTask(~)
+        f = fopen('buildlog.txt', 'a+'); fprintf(f, 'building\n'); fclose(f);
+
+        function testTask(~,tests,options)
+        arguments
+          ~
+          tests string = "tests"
+          options.OutputDetail (1,1) string = "terse"
+        end
+        f = fopen('buildlog.txt', 'a+');
+        fprintf(f, 'testing\n');
+        fprintf(f, '%s\n', tests);
+        fprintf(f, '%s\n', options.OutputDetail);
+        fclose(f);
+
+        function deployTask(~)
+        f = fopen('buildlog.txt', 'a+'); fprintf(f, 'deploying\n'); fclose(f);
+
+        function checkTask(~)
+        f = fopen('buildlog.txt', 'a+'); fprintf(f, 'checking\n'); fclose(f);
+        
+        function errorTask(~)
+        f = fopen('buildlog.txt', 'a+'); fprintf(f, 'erroring\n'); fclose(f);
+        error('Error occured in errorTask');
+      _EOF
+
+create-release:
+  stage: release
+  image: registry.gitlab.com/gitlab-org/cli:latest
+  script: echo "Creating release $CI_COMMIT_TAG"
+  rules:
+    - if: $CI_COMMIT_TAG
+  release:
+    tag_name: $CI_COMMIT_TAG
+    description: "Release $CI_COMMIT_TAG of components repository $CI_PROJECT_PATH"
